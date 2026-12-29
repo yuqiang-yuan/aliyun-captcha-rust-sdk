@@ -1,5 +1,10 @@
 # Aliyun Captcha 2.0 Rust SDK
 
+[![Crates.io Version](https://img.shields.io/crates/v/aliyun-captcha-rust-sdk?_ts_=20261229)](https://crates.io/crates/aliyun-captcha-rust-sdk)
+![Crates.io MSRV](https://img.shields.io/crates/msrv/aliyun-captcha-rust-sdk?_ts_=20261229)
+[![docs.rs](https://img.shields.io/docsrs/aliyun-captcha-rust-sdk)](https://docs.rs/aliyun-captcha-rust-sdk)
+[![Crates.io License](https://img.shields.io/crates/l/aliyun-captcha-rust-sdk?_ts_=20261229)](https://github.com/yuqiang-yuan/aliyun-captcha-rust-sdk?tab=License-1-ov-file)
+
 阿里云验证码 2.0 服务端验签 SDK。
 
 ## TLS Features
