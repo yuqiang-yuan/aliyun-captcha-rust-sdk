@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="zh-CN">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Aliyun Captcha Rust SDK 测试</title>
+        <style>
+            :root {
+                color-scheme: light;
+                font-family:
+                    Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+                    sans-serif;
+                color: #172033;
+                background: #f4f6fa;
+            }
+
+            body {
+                margin: 0;
+                padding: 40px 20px;
+            }
+
+            main {
+                width: min(760px, 100%);
+                margin: 0 auto;
+            }
+
+            h1 {
+                margin: 0 0 8px;
+                font-size: 26px;
+            }
+
+            .subtitle,
+            .hint {
+                color: #667085;
+                line-height: 1.6;
+            }
+
+            section {
+                margin-top: 20px;
+                padding: 24px;
+                border: 1px solid #e2e8f0;
+                border-radius: 12px;
+                background: #fff;
+            }
+
+            .fields {
+                display: grid;
+                grid-template-columns: 140px 1fr;
+                gap: 16px;
+                align-items: center;
+            }
+
+            label {
+                font-weight: 600;
+            }
+
+            input,
+            select {
+                box-sizing: border-box;
+                width: 100%;
+                padding: 10px 12px;
+                border: 1px solid #cbd5e1;
+                border-radius: 8px;
+                font: inherit;
+            }
+
+            input:disabled,
+            select:disabled {
+                background: #f1f5f9;
+                color: #64748b;
+            }
+
+            #encrypted-mode {
+                width: 18px;
+                height: 18px;
+            }
+
+            button {
+                margin-top: 20px;
+                padding: 10px 18px;
+                border: 0;
+                border-radius: 8px;
+                background: #2563eb;
+                color: #fff;
+                font: inherit;
+                font-weight: 600;
+                cursor: pointer;
+            }
+
+            button:disabled {
+                background: #94a3b8;
+                cursor: not-allowed;
+            }
+
+            #captcha-button {
+                background: #0f766e;
+            }
+
+            #reset-button {
+                background: #475569;
+            }
+
+            #status {
+                margin-top: 16px;
+                padding: 12px;
+                border-radius: 8px;
+                background: #f8fafc;
+                line-height: 1.5;
+                white-space: pre-wrap;
+            }
+
+            #status.pass {
+                background: #ecfdf3;
+                color: #067647;
+            }
+
+            #status.fail {
+                background: #fef3f2;
+                color: #b42318;
+            }
+
+            pre {
+                overflow: auto;
+                margin: 0;
+                padding: 16px;
+                border-radius: 8px;
+                background: #0f172a;
+                color: #e2e8f0;
+                font-size: 13px;
+                line-height: 1.6;
+            }
+
+            .buttons {
+                display: flex;
+                gap: 12px;
+                flex-wrap: wrap;
+            }
+        </style>
+    </head>
+    <body>
+        <main>
+            <h1>Aliyun Captcha 2.0 测试</h1>
+            <p class="subtitle">
+                浏览器完成验证码交互，本地 Axum 服务调用 Rust SDK 验签。
+                AccessKey 仅保存在服务端进程环境中。
+            </p>
+
+            <section>
+                <div class="fields">
+                    <label for="region">Region</label>
+                    <select id="region">
+                        <option value="cn">cn（中国内地）</option>
+                        <option value="sgp">sgp（新加坡）</option>
+                    </select>
+
+                    <label for="prefix">Prefix / 身份标</label>
+                    <input id="prefix" autocomplete="off" placeholder="控制台概览中的身份标" />
+
+                    <label for="scene-id">SceneId / 场景 ID</label>
+                    <input id="scene-id" autocomplete="off" placeholder="Web/H5 验证场景 ID" />
+
+                    <label for="encrypted-mode">V3 加密模式</label>
+                    <input id="encrypted-mode" type="checkbox" />
+                </div>
+
+                <p class="hint">
+                    启用加密模式时，服务端必须配置 ALIYUN_CAPTCHA_EKEY。
+                    服务端的 ALIYUN_CAPTCHA_ENDPOINT 必须与上方 Region 对应。修改配置后请刷新页面。
+                </p>
+
+                <div class="buttons">
+                    <button id="init-button" type="button">加载并初始化验证码</button>
+                    <button id="reset-button" type="button">重新测试</button>
+                </div>
+                <div id="captcha-element"></div>
+                <button id="captcha-button" type="button" disabled>开始验证</button>
+                <div id="status">尚未初始化。</div>
+            </section>
+
+            <section>
+                <h2>服务端响应</h2>
+                <pre id="response">尚无响应。</pre>
+            </section>
+        </main>
+
+        <script>
+            const regionInput = document.querySelector("#region");
+            const prefixInput = document.querySelector("#prefix");
+            const sceneIdInput = document.querySelector("#scene-id");
+            const encryptedModeInput = document.querySelector("#encrypted-mode");
+            const initButton = document.querySelector("#init-button");
+            const captchaButton = document.querySelector("#captcha-button");
+            const resetButton = document.querySelector("#reset-button");
+            const statusBox = document.querySelector("#status");
+            const responseBox = document.querySelector("#response");
+
+            let initialized = false;
+            let verifying = false;
+            let verificationFinished = false;
+
+            function setStatus(message, type = "") {
+                statusBox.textContent = message;
+                statusBox.className = type;
+            }
+
+            function showResponse(value) {
+                responseBox.textContent =
+                    typeof value === "string" ? value : JSON.stringify(value, null, 2);
+            }
+
+            function loadCaptchaScript() {
+                return new Promise((resolve, reject) => {
+                    const script = document.createElement("script");
+                    script.src =
+                        "https://o.alicdn.com/captcha-frontend/aliyunCaptcha/AliyunCaptcha.js";
+                    script.onload = resolve;
+                    script.onerror = () => reject(new Error("验证码 JS 加载失败"));
+                    document.head.append(script);
+                });
+            }
+
+            function lockConfiguration() {
+                regionInput.disabled = true;
+                prefixInput.disabled = true;
+                sceneIdInput.disabled = true;
+                encryptedModeInput.disabled = true;
+                initButton.disabled = true;
+            }
+
+            async function fetchEncryptedSceneId(sceneId) {
+                const response = await fetch("/api/encrypt-scene-id", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                    },
+                    body: JSON.stringify({
+                        scene_id: sceneId,
+                        expire_seconds: 3600,
+                    }),
+                });
+                const data = await response.json();
+                if (!response.ok) {
+                    throw new Error(data.error || "EncryptedSceneId 生成失败");
+                }
+                return data.EncryptedSceneId;
+            }
+
+            async function initializeCaptcha() {
+                if (initialized) {
+                    return;
+                }
+
+                const region = regionInput.value;
+                const prefix = prefixInput.value.trim();
+                const sceneId = sceneIdInput.value.trim();
+                if (!prefix || !sceneId) {
+                    setStatus("请先填写 Prefix 和 SceneId。", "fail");
+                    return;
+                }
+
+                initButton.disabled = true;
+                setStatus("正在加载并初始化验证码……");
+
+                try {
+                    const captchaConfig = {
+                        SceneId: sceneId,
+                        mode: "popup",
+                        element: "#captcha-element",
+                        button: "#captcha-button",
+                        slideStyle: {
+                            width: 360,
+                            height: 40,
+                        },
+                        language: "cn",
+                        success: onCaptchaSuccess,
+                        fail: (result) => {
+                            console.error("captcha failed", result);
+                            setStatus("前端验证码未通过，可重新完成验证。", "fail");
+                        },
+                        getInstance: () => {},
+                        onError: (error) => {
+                            console.error("captcha initialization error", error);
+                            setStatus(`验证码初始化或资源加载失败：${JSON.stringify(error)}`, "fail");
+                        },
+                    };
+
+                    if (encryptedModeInput.checked) {
+                        setStatus("正在由服务端生成 EncryptedSceneId……");
+                        captchaConfig.EncryptedSceneId = await fetchEncryptedSceneId(sceneId);
+                        showResponse({ EncryptedSceneId: captchaConfig.EncryptedSceneId });
+                    }
+
+                    window.AliyunCaptchaConfig = { region, prefix };
+                    await loadCaptchaScript();
+                    window.initAliyunCaptcha(captchaConfig);
+
+                    initialized = true;
+                    lockConfiguration();
+                    captchaButton.disabled = false;
+                    setStatus("初始化完成。点击“开始验证”。");
+                } catch (error) {
+                    initButton.disabled = false;
+                    setStatus(error.message, "fail");
+                }
+            }
+
+            async function onCaptchaSuccess(captchaVerifyParam) {
+                if (verifying || verificationFinished) {
+                    return;
+                }
+
+                verifying = true;
+                captchaButton.disabled = true;
+                setStatus("前端验证通过，正在请求 Rust SDK 服务端验签……");
+
+                try {
+                    const response = await fetch("/api/verify", {
+                        method: "POST",
+                        headers: {
+                            "Content-Type": "application/json",
+                        },
+                        body: JSON.stringify({
+                            captcha_verify_param: captchaVerifyParam,
+                            scene_id: sceneIdInput.value.trim(),
+                        }),
+                    });
+
+                    const text = await response.text();
+                    let data;
+                    try {
+                        data = JSON.parse(text);
+                    } catch {
+                        data = text;
+                    }
+                    showResponse(data);
+
+                    if (!response.ok) {
+                        const message =
+                            typeof data === "object" && data.error ? data.error : text;
+                        setStatus(`本地服务返回 HTTP ${response.status}：${message}`, "fail");
+                        return;
+                    }
+
+                    if (!data.Success) {
+                        setStatus(
+                            `API 调用失败：${data.Code ?? "未知错误"} ${data.Message ?? ""}`,
+                            "fail",
+                        );
+                    } else if (data.Result?.VerifyResult === true) {
+                        setStatus(
+                            `验签通过：${data.Result.VerifyCode ?? ""}${
+                                data.Result.CertifyId
+                                    ? `\nCertifyId: ${data.Result.CertifyId}`
+                                    : ""
+                            }`,
+                            "pass",
+                        );
+                    } else {
+                        setStatus(
+                            `验签未通过：${data.Result?.VerifyCode ?? "未返回 VerifyCode"}`,
+                            "fail",
+                        );
+                    }
+                } catch (error) {
+                    showResponse(String(error));
+                    setStatus(`请求本地验签接口失败：${error.message}`, "fail");
+                } finally {
+                    verifying = false;
+                    verificationFinished = true;
+                    captchaButton.disabled = true;
+                }
+            }
+
+            initButton.addEventListener("click", initializeCaptcha);
+            resetButton.addEventListener("click", () => window.location.reload());
+        </script>
+    </body>
+</html>
